@@ -9,17 +9,31 @@
 
 ## Layout
 
-- `apps/worker`: public gateway and D1 access.
-- `services/customer-api`: Go HTTP service.
+- `apps/worker`: public gateway, Telegram OIDC, session validation, and D1 access.
+- `services/customer-api`: stateless Go service.
 - `migrations`: D1 schema migrations.
 
-## Setup
+## Telegram setup
+
+1. In `@BotFather`, open your bot's Login Widget settings.
+2. Register the exact website origin and callback URL, for example:
+   - Origin: `https://portal.example.com`
+   - Redirect URI: `https://portal.example.com/auth/telegram/callback`
+3. Copy the Telegram Login Client ID and Client Secret. These are not the bot token.
+4. Configure Worker secrets:
+   - `TELEGRAM_CLIENT_ID`
+   - `TELEGRAM_CLIENT_SECRET`
+5. Set `TELEGRAM_REDIRECT_URL` to the exact registered callback URL.
+
+Telegram OIDC uses Authorization Code Flow with PKCE S256. The Worker validates the ID token signature using Telegram JWKS and checks issuer, audience, expiry, state, and nonce. The customer session is an opaque random token; only its SHA-256 hash is stored in D1.
+
+## Local development
 
 1. Create a D1 database and set its ID in `apps/worker/wrangler.jsonc`.
 2. Apply migrations with Wrangler.
-3. Configure Telegram OIDC values as Worker secrets/vars.
-4. Configure the Worker-to-container assertion secret as a Cloudflare secret and matching Go runtime secret.
-5. Configure the VPS internal API base URL and dedicated service credential only after the restricted endpoints are implemented.
+3. Use local-only secrets for Telegram credentials; never commit them.
+4. Run `npm install` and `npm run typecheck` from `apps/worker`.
+5. Configure the Worker-to-container assertion secret only after that protocol is implemented.
 
 ## Deployment order
 
@@ -30,4 +44,6 @@
 5. Set Telegram's redirect URL to the deployed Worker callback.
 6. Implement and secure VPS customer endpoints before enabling account operations.
 
-The initial scaffold intentionally disables login, payment, and VPN account operations.
+## Current limitations
+
+Telegram login and D1-backed sessions are implemented in the Worker, but must pass typecheck and an end-to-end test with real Telegram credentials before deployment. The customer UI, signed Worker-to-container assertions, VPS account integration, payments, and provisioning are not implemented. Do not expose this as a production customer portal yet.
