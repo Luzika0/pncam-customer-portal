@@ -34,6 +34,8 @@ Telegram OIDC uses Authorization Code Flow with PKCE S256. The Worker validates 
 3. Use local-only secrets for Telegram credentials; never commit them.
 4. Run `npm install` and `npm run typecheck` from `apps/worker`.
 5. For local testing, configure `CUSTOMER_API_HMAC_SECRET` as a local Worker secret. The Worker passes it to the Container at startup.
+6. Configure `VPS_CUSTOMER_API_URL` as the HTTPS origin for the VPS Caddy customer API (for example, `https://your-vps-domain.example`).
+7. Configure `VPS_CUSTOMER_SERVICE_HMAC_SECRET` as a Worker secret containing the exact `CUSTOMER_SERVICE_HMAC_SECRET` value from the VPS `.env`. Never commit or expose this value. The Worker passes it only to the Go Container.
 
 ## Deployment order
 
@@ -46,4 +48,4 @@ Telegram OIDC uses Authorization Code Flow with PKCE S256. The Worker validates 
 
 ## Current limitations
 
-Telegram login and D1-backed sessions are implemented in the Worker, but must pass typecheck and an end-to-end test with real Telegram credentials before deployment. The customer UI and signed Worker-to-container assertion are implemented as a development foundation. The assertion is time-limited, bound to HTTP method/path/body, and uses an in-memory replay guard in the single configured Container instance. The VPS account integration, payments, and provisioning are not implemented. Do not expose this as a production customer portal yet.
+Telegram login and D1-backed sessions are implemented in the Worker, but must pass typecheck and an end-to-end test with real Telegram credentials before deployment. The customer UI and signed Worker-to-container assertion are implemented as a development foundation. The assertion is time-limited, bound to HTTP method/path/body, and uses an in-memory replay guard in the single configured Container instance. A read-only single-account VPS integration is now present behind a D1 ownership check: the Worker confirms the authenticated customer owns the requested UUID in `customer_account_links` before signing the internal request. The Go service then reads only that UUID from the VPS Admin API. Account creation, updates, account-list UI, payments, and provisioning remain disabled. Configure the two VPS variables above before testing this read path. The integration still requires CI and an end-to-end test against a non-production VPS account before production use.
