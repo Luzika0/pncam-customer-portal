@@ -49,6 +49,7 @@ func main() {
 		log.Fatal("CUSTOMER_API_HMAC_SECRET must contain at least 32 bytes")
 	}
 	replay := newReplayGuard()
+	vpsClient, vpsErr := newVPSAdminClient(os.Getenv("VPS_CUSTOMER_API_URL"), os.Getenv("VPS_CUSTOMER_SERVICE_HMAC_SECRET"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "pncam-customer-api"})
@@ -56,6 +57,23 @@ func main() {
 	mux.Handle("GET /internal/v1/customer/context", signedCustomerAssertion(secret, replay, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		customerID, _ := r.Context().Value(customerIDKey{}).(string)
 		writeJSON(w, http.StatusOK, map[string]string{"customer_id": customerID})
+	})))
+	mux.Handle("GET /internal/v1/customer/accounts/{accountID}", signedCustomerAssertion(secret, replay, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if vpsErr != nil || vpsClient == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vps_customer_api_not_configured"})
+			return
+		}
+		customerID, _ := r.Context().Value(customerIDKey{}).(string)
+		accountID := r.PathValue("accountID")
+		result, err := vpsClient.getAccount(r.Context(), customerID, accountID)
+		if err != nil {
+			log.Printf("VPS account read failed: %v", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "vps_account_unavailable"})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(result)
 	})))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
@@ -80,7 +98,7 @@ func signedCustomerAssertion(secret string, replay *replayGuard, next http.Handl
 		nonce := r.Header.Get("X-PNCAM-Nonce")
 		bodyHash := r.Header.Get("X-PNCAM-Content-SHA256")
 		signature := r.Header.Get("X-PNCAM-Signature")
-		if customerID == "" || len(customerID) > 128 || timestampText == "" || len(nonce) < 16 || len(nonce) > 128 || bodyHash == "" || signature == "" {
+		if !isUUID(customerID) || timestampText == "" || len(nonce) < 16 || len(nonce) > 128 || bodyHash == "" || signature == "" {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing_customer_assertion"})
 			return
 		}
