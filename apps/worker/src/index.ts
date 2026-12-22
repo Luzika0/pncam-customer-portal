@@ -1,9 +1,18 @@
 import { Container } from "@cloudflare/containers";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const ISSUER = "https://oauth.telegram.org";
+const JWKS = createRemoteJWKSet(new URL("https://oauth.telegram.org/.well-known/jwks.json"));
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
+const AUTH_TTL_SECONDS = 10 * 60;
 
 export interface Env {
   DB: D1Database;
   APP_ENV: string;
   CUSTOMER_API: DurableObjectNamespace;
+  TELEGRAM_CLIENT_ID: string;
+  TELEGRAM_CLIENT_SECRET: string;
+  TELEGRAM_REDIRECT_URL: string;
 }
 
 export class CustomerApiContainer extends Container {
@@ -11,29 +20,263 @@ export class CustomerApiContainer extends Container {
   sleepAfter = "10m";
 }
 
-const json = (status: number, body: Record<string, unknown>) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+type TelegramClaims = {
+  sub: string;
+  nonce?: string;
+  id?: number;
+  name?: string;
+  preferred_username?: string;
+  picture?: string;
+  exp?: number;
+};
+
+const json = (status: number, body: Record<string, unknown>, headers = new Headers()) => {
+  headers.set("content-type", "application/json; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  return new Response(JSON.stringify(body), { status, headers });
+};
+
+function randomToken(bytes = 32): string {
+  const data = crypto.getRandomValues(new Uint8Array(bytes));
+  let binary = "";
+  for (const value of data) binary += String.fromCharCode(value);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  let binary = "";
+  for (const value of new Uint8Array(digest)) binary += String.fromCharCode(value);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function cookie(request: Request, name: string): string | null {
+  const header = request.headers.get("Cookie") ?? "";
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return null;
+}
+
+function cookieHeader(name: string, value: string, options: { maxAge: number; path?: string }): string {
+  return `${name}=${encodeURIComponent(value)}; Path=${options.path ?? "/"}; Max-Age=${options.maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+function redirect(location: string, headers = new Headers()): Response {
+  headers.set("location", location);
+  headers.set("cache-control", "no-store");
+  return new Response(null, { status: 302, headers });
+}
+
+function appOrigin(request: Request): string {
+  return new URL(request.url).origin;
+}
+
+async function startTelegramLogin(request: Request, env: Env): Promise<Response> {
+  if (!env.TELEGRAM_CLIENT_ID || !env.TELEGRAM_CLIENT_SECRET || !env.TELEGRAM_REDIRECT_URL) {
+    return json(503, { error: "telegram_login_not_configured" });
+  }
+
+  const state = randomToken();
+  const nonce = randomToken();
+  const verifier = randomToken(48);
+  const challenge = await sha256(verifier);
+  const transactionId = randomToken();
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    "INSERT INTO auth_transactions (id_hash, state_hash, nonce, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
+  ).bind(
+    await sha256(transactionId),
+    await sha256(state),
+    nonce,
+    verifier,
+    new Date(Date.now() + AUTH_TTL_SECONDS * 1000).toISOString(),
+  ).run();
+
+  const auth = new URL(`${ISSUER}/auth`);
+  auth.search = new URLSearchParams({
+    client_id: env.TELEGRAM_CLIENT_ID,
+    redirect_uri: env.TELEGRAM_REDIRECT_URL,
+    response_type: "code",
+    scope: "openid profile",
+    state,
+    nonce,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  }).toString();
+
+  const headers = new Headers();
+  headers.append("set-cookie", cookieHeader("__Host-pncam_auth_tx", transactionId, { maxAge: AUTH_TTL_SECONDS, path: "/"}));
+  return redirect(auth.toString(), headers);
+}
+
+async function finishTelegramLogin(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const transactionId = cookie(request, "__Host-pncam_auth_tx");
+  const clearTransaction = "__Host-pncam_auth_tx=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+
+  if (url.searchParams.has("error") || !code || !state || !transactionId) {
+    return json(400, { error: "telegram_login_failed" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  const transaction = await env.DB.prepare(
+    "SELECT state_hash, nonce, code_verifier FROM auth_transactions WHERE id_hash = ? AND expires_at > ?",
+  ).bind(await sha256(transactionId), new Date().toISOString()).first<{
+    state_hash: string; nonce: string; code_verifier: string;
+  }>();
+
+  // Consume the one-time transaction before exchanging the authorization code.
+  await env.DB.prepare("DELETE FROM auth_transactions WHERE id_hash = ?").bind(await sha256(transactionId)).run();
+
+  if (!transaction || !(await constantTimeEqual(await sha256(state), transaction.state_hash))) {
+    return json(400, { error: "invalid_login_state" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  const credentials = btoa(`${env.TELEGRAM_CLIENT_ID}:${env.TELEGRAM_CLIENT_SECRET}`);
+  const tokenResponse = await fetch(`${ISSUER}/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: `Basic ${credentials}`,
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: env.TELEGRAM_REDIRECT_URL,
+      client_id: env.TELEGRAM_CLIENT_ID,
+      code_verifier: transaction.code_verifier,
+    }),
   });
+
+  if (!tokenResponse.ok) {
+    return json(401, { error: "telegram_token_exchange_failed" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  const tokenBody = await tokenResponse.json() as { id_token?: string };
+  if (!tokenBody.id_token) {
+    return json(401, { error: "missing_id_token" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  let claims: TelegramClaims;
+  try {
+    const verified = await jwtVerify(tokenBody.id_token, JWKS, {
+      issuer: ISSUER,
+      audience: env.TELEGRAM_CLIENT_ID,
+      algorithms: ["RS256"],
+      requiredClaims: ["sub", "iat", "exp"],
+    });
+    claims = verified.payload as TelegramClaims;
+  } catch {
+    return json(401, { error: "invalid_telegram_id_token" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  if (!claims.sub || !claims.nonce || !(await constantTimeEqual(claims.nonce, transaction.nonce))) {
+    return json(401, { error: "invalid_telegram_nonce" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  const customerId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO customers (id, telegram_sub, display_name, username, avatar_url)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(telegram_sub) DO UPDATE SET
+       display_name = excluded.display_name,
+       username = excluded.username,
+       avatar_url = excluded.avatar_url,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+  ).bind(
+    customerId,
+    claims.sub,
+    claims.name ?? null,
+    claims.preferred_username ?? null,
+    claims.picture ?? null,
+  ).run();
+
+  const customer = await env.DB.prepare(
+    "SELECT id, status FROM customers WHERE telegram_sub = ?",
+  ).bind(claims.sub).first<{ id: string; status: string }>();
+
+  if (!customer || customer.status !== "active") {
+    return json(403, { error: "customer_access_blocked" }, new Headers({ "set-cookie": clearTransaction }));
+  }
+
+  const sessionToken = randomToken();
+  await env.DB.prepare(
+    "INSERT INTO customer_sessions (id_hash, customer_id, expires_at) VALUES (?, ?, ?)",
+  ).bind(
+    await sha256(sessionToken),
+    customer.id,
+    new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString(),
+  ).run();
+
+  const headers = new Headers();
+  headers.append("set-cookie", clearTransaction);
+  headers.append("set-cookie", cookieHeader("__Host-pncam_session", sessionToken, { maxAge: SESSION_TTL_SECONDS }));
+  return redirect(new URL("/", appOrigin(request)).toString(), headers);
+}
+
+async function constantTimeEqual(a: string, b: string): Promise<boolean> {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
+  return difference === 0;
+}
+
+async function currentCustomer(request: Request, env: Env): Promise<{ id: string } | null> {
+  const token = cookie(request, "__Host-pncam_session");
+  if (!token) return null;
+  const tokenHash = await sha256(token);
+  const row = await env.DB.prepare(
+    `SELECT c.id FROM customer_sessions s
+     JOIN customers c ON c.id = s.customer_id
+     WHERE s.id_hash = ? AND s.expires_at > ? AND c.status = 'active'`,
+  ).bind(tokenHash, new Date().toISOString()).first<{ id: string }>();
+
+  if (row) {
+    await env.DB.prepare("UPDATE customer_sessions SET last_seen_at = ? WHERE id_hash = ?")
+      .bind(new Date().toISOString(), tokenHash).run();
+  }
+  return row;
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-
     if (url.pathname === "/health") {
       return json(200, { status: "ok", service: "pncam-customer-worker" });
     }
 
-    if (url.pathname.startsWith("/api/")) {
-      return json(501, {
-        error: "not_implemented",
-        message: "Customer routes are disabled until Telegram OIDC, session validation, and signed service assertions are implemented.",
-      });
+    if (request.method === "GET" && url.pathname === "/auth/telegram") {
+      return startTelegramLogin(request, env);
     }
-
-    return new Response("PN-CAM Customer Portal API scaffold", {
-      headers: { "content-type": "text/plain; charset=utf-8" },
+    if (request.method === "GET" && url.pathname === "/auth/telegram/callback") {
+      return finishTelegramLogin(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/auth/logout") {
+      const customer = await currentCustomer(request, env);
+      if (customer) {
+        const token = cookie(request, "__Host-pncam_session");
+        if (token) await env.DB.prepare("DELETE FROM customer_sessions WHERE id_hash = ?").bind(await sha256(token)).run();
+      }
+      const headers = new Headers();
+      headers.append("set-cookie", "__Host-pncam_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+      return json(200, { ok: true }, headers);
+    }
+    if (request.method === "GET" && url.pathname === "/api/me") {
+      const customer = await currentCustomer(request, env);
+      return customer ? json(200, { customer }) : json(401, { error: "unauthenticated" });
+    }
+    if (url.pathname.startsWith("/api/")) {
+      return json(501, { error: "not_implemented", message: "VPN account and payment operations are not enabled yet." });
+    }
+    return new Response("PN-CAM Customer Portal", {
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
   },
 };
