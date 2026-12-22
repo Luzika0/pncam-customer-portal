@@ -267,7 +267,7 @@ async function signedCustomerRequest(customerId: string, method: string, path: s
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const nonce = randomToken(24);
   const bodyHash = await hexSha256(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
-  const canonical = ["v1", customerId, method, path, timestamp, nonce, bodyHash].join("\\n");
+  const canonical = ["v1", customerId, method, path, timestamp, nonce, bodyHash].join("\n");
   const key = await crypto.subtle.importKey(
     "raw", new TextEncoder().encode(env.CUSTOMER_API_HMAC_SECRET),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
@@ -275,7 +275,7 @@ async function signedCustomerRequest(customerId: string, method: string, path: s
   const signatureBytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical)));
   let binary = "";
   for (const value of signatureBytes) binary += String.fromCharCode(value);
-  const signature = btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  const signature = btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
   return new Request(`http://customer-api${path}`, {
     method,
     headers: {
