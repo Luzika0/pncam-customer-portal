@@ -35,12 +35,12 @@ func TestSignedCustomerAssertionAcceptsValidRequest(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	replay := newReplayGuard()
 	handler := signedCustomerAssertion(secret, replay, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Context().Value(customerIDKey{}); got != "customer-123" {
-			t.Fatalf("customer ID = %v, want customer-123", got)
+		if got := r.Context().Value(customerIDKey{}); got != "123e4567-e89b-12d3-a456-426614174000" {
+			t.Fatalf("customer ID = %v, want 123e4567-e89b-12d3-a456-426614174000", got)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	req := signedRequest(secret, "customer-123", "nonce-unique-0001", time.Now())
+	req := signedRequest(secret, "123e4567-e89b-12d3-a456-426614174000", "nonce-unique-0001", time.Now())
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent { t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNoContent, rec.Body.String()) }
@@ -50,11 +50,11 @@ func TestSignedCustomerAssertionRejectsReplay(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	replay := newReplayGuard()
 	handler := signedCustomerAssertion(secret, replay, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	req := signedRequest(secret, "customer-123", "nonce-unique-0002", time.Now())
+	req := signedRequest(secret, "123e4567-e89b-12d3-a456-426614174000", "nonce-unique-0002", time.Now())
 	first := httptest.NewRecorder()
 	handler.ServeHTTP(first, req)
 	second := httptest.NewRecorder()
-	handler.ServeHTTP(second, signedRequest(secret, "customer-123", "nonce-unique-0002", time.Now()))
+	handler.ServeHTTP(second, signedRequest(secret, "123e4567-e89b-12d3-a456-426614174000", "nonce-unique-0002", time.Now()))
 	if first.Code != http.StatusNoContent { t.Fatalf("first status = %d", first.Code) }
 	if second.Code != http.StatusUnauthorized { t.Fatalf("replay status = %d, want 401", second.Code) }
 }
@@ -62,7 +62,7 @@ func TestSignedCustomerAssertionRejectsReplay(t *testing.T) {
 func TestSignedCustomerAssertionRejectsExpiredRequest(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	handler := signedCustomerAssertion(secret, newReplayGuard(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	req := signedRequest(secret, "customer-123", "nonce-unique-0003", time.Now().Add(-time.Minute))
+	req := signedRequest(secret, "123e4567-e89b-12d3-a456-426614174000", "nonce-unique-0003", time.Now().Add(-time.Minute))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized { t.Fatalf("status = %d, want 401", rec.Code) }
@@ -71,7 +71,7 @@ func TestSignedCustomerAssertionRejectsExpiredRequest(t *testing.T) {
 func TestSignedCustomerAssertionRejectsTamperedPath(t *testing.T) {
 	secret := "0123456789abcdef0123456789abcdef"
 	handler := signedCustomerAssertion(secret, newReplayGuard(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	req := signedRequest(secret, "customer-123", "nonce-unique-0004", time.Now())
+	req := signedRequest(secret, "123e4567-e89b-12d3-a456-426614174000", "nonce-unique-0004", time.Now())
 	req.URL.Path = "/internal/v1/customer/other"
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
