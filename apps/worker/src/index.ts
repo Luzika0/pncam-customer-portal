@@ -13,6 +13,7 @@ export interface Env {
   TELEGRAM_CLIENT_ID: string;
   TELEGRAM_CLIENT_SECRET: string;
   TELEGRAM_REDIRECT_URL: string;
+  ASSETS: Fetcher;
 }
 
 export class CustomerApiContainer extends Container {
@@ -246,15 +247,15 @@ async function constantTimeEqual(a: string, b: string): Promise<boolean> {
   return difference === 0;
 }
 
-async function currentCustomer(request: Request, env: Env): Promise<{ id: string } | null> {
+async function currentCustomer(request: Request, env: Env): Promise<{ id: string; display_name: string | null; username: string | null; avatar_url: string | null } | null> {
   const token = cookie(request, "__Host-pncam_session");
   if (!token) return null;
   const tokenHash = await sha256(token);
   const row = await env.DB.prepare(
-    `SELECT c.id FROM customer_sessions s
+    `SELECT c.id, c.display_name, c.username, c.avatar_url FROM customer_sessions s
      JOIN customers c ON c.id = s.customer_id
      WHERE s.id_hash = ? AND s.expires_at > ? AND c.status = 'active'`,
-  ).bind(tokenHash, new Date().toISOString()).first<{ id: string }>();
+  ).bind(tokenHash, new Date().toISOString()).first<{ id: string; display_name: string | null; username: string | null; avatar_url: string | null }>();
 
   if (row) {
     await env.DB.prepare("UPDATE customer_sessions SET last_seen_at = ? WHERE id_hash = ?")
@@ -300,8 +301,12 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       return json(501, { error: "not_implemented", message: "VPN account and payment operations are not enabled yet." });
     }
-    return new Response("PN-CAM Customer Portal", {
-      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
-    });
+    const assetResponse = await env.ASSETS.fetch(request);
+    const headers = new Headers(assetResponse.headers);
+    headers.set("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    headers.set("x-content-type-options", "nosniff");
+    headers.set("referrer-policy", "strict-origin-when-cross-origin");
+    headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+    return new Response(assetResponse.body, { status: assetResponse.status, statusText: assetResponse.statusText, headers });
   },
 };
