@@ -10,8 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"context"
-	"errors"
 	"os"
 	"strconv"
 	"strings"
