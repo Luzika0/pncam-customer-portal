@@ -5,7 +5,8 @@
 1. Browser requests the Cloudflare Worker.
 2. Worker handles Telegram OIDC and stores one-time login transactions and sessions in D1.
 3. Worker validates the customer session before proxying customer API requests to the Go Container.
-4. Worker signs a short-lived customer assertion (HMAC); Go verifies signature, issuer, audience, expiry, and request context.
+4. Worker signs a short-lived HMAC-SHA256 assertion for each internal request. The signature binds protocol version, customer ID, HTTP method, request target, timestamp, nonce, and body SHA-256. Go checks the signature in constant time, enforces a 30-second clock window, and rejects reused nonces.
+5. The Go Container receives the shared HMAC secret only at startup from the Worker Container binding; it is not exposed to the browser.
 5. For VPN account operations, Go calls narrowly scoped HTTPS customer endpoints on the existing VPS Admin API using a dedicated service identity.
 
 ## Data ownership
@@ -18,6 +19,10 @@
 | Payment settlement | Payment provider |
 
 Do not duplicate VPN account state into D1 as authoritative data.
+
+## Worker-to-Go assertion limits
+
+The current replay guard is in-memory and the Container is configured for one instance. This is a development-stage control, not a distributed replay store. Before increasing instance count or treating the API as production-ready, move replay tracking to a shared durable store or use a request-authentication design with equivalent replay guarantees. Rotate the HMAC secret by updating the Worker secret and restarting the Container so its startup environment is refreshed.
 
 ## VPS integration contract
 
