@@ -84,7 +84,7 @@ async function startTelegramLogin(request: Request, env: Env): Promise<Response>
   const verifier = randomToken(48);
   const challenge = await sha256(verifier);
   const transactionId = randomToken();
-  const now = new Date().toISOString();
+  await env.DB.prepare("DELETE FROM auth_transactions WHERE expires_at <= ?").bind(new Date().toISOString()).run();
 
   await env.DB.prepare(
     "INSERT INTO auth_transactions (id_hash, state_hash, nonce, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
@@ -169,6 +169,7 @@ async function finishTelegramLogin(request: Request, env: Env): Promise<Response
       audience: env.TELEGRAM_CLIENT_ID,
       algorithms: ["RS256"],
       requiredClaims: ["sub", "iat", "exp"],
+      maxTokenAge: "10m",
     });
     claims = verified.payload as TelegramClaims;
   } catch {
