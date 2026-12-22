@@ -1,9 +1,9 @@
 {
   "name": "pncam-customer-worker",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "typecheck": "tsc --noEmit" },
-  "dependencies": { "@cloudflare/containers": "^0.1.0" },
+  "dependencies": { "@cloudflare/containers": "^0.1.0", "jose": "^6.1.0" },
   "devDependencies": { "@cloudflare/workers-types": "^4.20261222.0", "typescript": "^5.9.3", "wrangler": "^4.0.0" }
 }
