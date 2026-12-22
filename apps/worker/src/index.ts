@@ -341,6 +341,38 @@ export default {
       const customer = await currentCustomer(request, env);
       return customer ? json(200, { customer }) : json(401, { error: "unauthenticated" });
     }
+    if (request.method === "GET" && url.pathname === "/api/customer/accounts") {
+      const customer = await currentCustomer(request, env);
+      if (!customer) return json(401, { error: "unauthenticated" });
+      try {
+        // Only D1-owned account IDs are eligible. Keep each list request bounded.
+        const links = await env.DB.prepare(
+          "SELECT vpn_account_id FROM customer_account_links WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10",
+        ).bind(customer.id).all<{ vpn_account_id: string }>();
+        if (!links.success) throw new Error("account_link_query_failed");
+        if (links.results.length === 0) return json(200, { accounts: [] });
+
+        const id = env.CUSTOMER_API.idFromName("pncam-customer-api");
+        const container = env.CUSTOMER_API.get(id);
+        const accounts = await Promise.all(links.results.map(async (link) => {
+          const accountId = link.vpn_account_id;
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId)) {
+            throw new Error("invalid_linked_account_id");
+          }
+          const internalRequest = await signedCustomerRequest(
+            customer.id, "GET", `/internal/v1/customer/accounts/${accountId}`, env,
+          );
+          const response = await container.fetch(internalRequest);
+          if (!response.ok) throw new Error("linked_account_unavailable");
+          const payload = await response.json() as { account?: unknown };
+          if (!payload.account || typeof payload.account !== "object") throw new Error("invalid_account_response");
+          return payload.account;
+        }));
+        return json(200, { accounts });
+      } catch {
+        return json(502, { error: "customer_accounts_unavailable" });
+      }
+    }
     if (request.method === "GET" && url.pathname.startsWith("/api/customer/accounts/")) {
       const customer = await currentCustomer(request, env);
       if (!customer) return json(401, { error: "unauthenticated" });
