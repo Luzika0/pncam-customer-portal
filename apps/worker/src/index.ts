@@ -14,6 +14,8 @@ export interface Env {
   TELEGRAM_CLIENT_SECRET: string;
   TELEGRAM_REDIRECT_URL: string;
   CUSTOMER_API_HMAC_SECRET: string;
+  VPS_CUSTOMER_API_URL: string;
+  VPS_CUSTOMER_SERVICE_HMAC_SECRET: string;
   ASSETS: Fetcher;
 }
 
@@ -23,7 +25,7 @@ export class CustomerApiContainer extends Container {
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env);
-    this.envVars = { CUSTOMER_API_HMAC_SECRET: env.CUSTOMER_API_HMAC_SECRET };
+    this.envVars = { CUSTOMER_API_HMAC_SECRET: env.CUSTOMER_API_HMAC_SECRET, VPS_CUSTOMER_API_URL: env.VPS_CUSTOMER_API_URL, VPS_CUSTOMER_SERVICE_HMAC_SECRET: env.VPS_CUSTOMER_SERVICE_HMAC_SECRET };
   }
 }
 
@@ -258,17 +260,14 @@ async function hexSha256(data: ArrayBuffer): Promise<string> {
     .map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-async function signedCustomerRequest(customerId: string, env: Env): Promise<Request> {
+async function signedCustomerRequest(customerId: string, method: string, path: string, env: Env, body = new Uint8Array(0)): Promise<Request> {
   if (!env.CUSTOMER_API_HMAC_SECRET || new TextEncoder().encode(env.CUSTOMER_API_HMAC_SECRET).length < 32) {
     throw new Error("customer_api_not_configured");
   }
-  const method = "GET";
-  const path = "/internal/v1/customer/context";
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const nonce = randomToken(24);
-  const body = new Uint8Array(0);
-  const bodyHash = await hexSha256(body.buffer);
-  const canonical = ["v1", customerId, method, path, timestamp, nonce, bodyHash].join("\n");
+  const bodyHash = await hexSha256(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
+  const canonical = ["v1", customerId, method, path, timestamp, nonce, bodyHash].join("\\n");
   const key = await crypto.subtle.importKey(
     "raw", new TextEncoder().encode(env.CUSTOMER_API_HMAC_SECRET),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
@@ -276,7 +275,7 @@ async function signedCustomerRequest(customerId: string, env: Env): Promise<Requ
   const signatureBytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical)));
   let binary = "";
   for (const value of signatureBytes) binary += String.fromCharCode(value);
-  const signature = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const signature = btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
   return new Request(`http://customer-api${path}`, {
     method,
     headers: {
@@ -285,7 +284,9 @@ async function signedCustomerRequest(customerId: string, env: Env): Promise<Requ
       "X-PNCAM-Nonce": nonce,
       "X-PNCAM-Content-SHA256": bodyHash,
       "X-PNCAM-Signature": signature,
+      ...(body.byteLength ? { "content-type": "application/json" } : {}),
     },
+    body: body.byteLength ? body : undefined,
   });
 }
 
@@ -340,13 +341,42 @@ export default {
       const customer = await currentCustomer(request, env);
       return customer ? json(200, { customer }) : json(401, { error: "unauthenticated" });
     }
+    if (request.method === "GET" && url.pathname.startsWith("/api/customer/accounts/")) {
+      const customer = await currentCustomer(request, env);
+      if (!customer) return json(401, { error: "unauthenticated" });
+      const accountId = url.pathname.slice("/api/customer/accounts/".length);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId)) {
+        return json(404, { error: "account_not_found" });
+      }
+      // D1 is the ownership authority. Never accept an account UUID merely
+      // because it was supplied by the browser.
+      const link = await env.DB.prepare(
+        "SELECT 1 AS owned FROM customer_account_links WHERE customer_id = ? AND vpn_account_id = ?",
+      ).bind(customer.id, accountId).first<{ owned: number }>();
+      if (!link) return json(404, { error: "account_not_found" });
+      try {
+        const id = env.CUSTOMER_API.idFromName("pncam-customer-api");
+        const container = env.CUSTOMER_API.get(id);
+        const internalRequest = await signedCustomerRequest(
+          customer.id, "GET", `/internal/v1/customer/accounts/${accountId}`, env,
+        );
+        const response = await container.fetch(internalRequest);
+        const body = await response.text();
+        return new Response(body, {
+          status: response.status,
+          headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+        });
+      } catch {
+        return json(502, { error: "customer_api_unavailable" });
+      }
+    }
     if (request.method === "GET" && url.pathname === "/api/customer/context") {
       const customer = await currentCustomer(request, env);
       if (!customer) return json(401, { error: "unauthenticated" });
       try {
         const id = env.CUSTOMER_API.idFromName("pncam-customer-api");
         const container = env.CUSTOMER_API.get(id);
-        const internalRequest = await signedCustomerRequest(customer.id, env);
+        const internalRequest = await signedCustomerRequest(customer.id, "GET", "/internal/v1/customer/context", env);
         const response = await container.fetch(internalRequest);
         const body = await response.text();
         return new Response(body, {
