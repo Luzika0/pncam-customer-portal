@@ -21,7 +21,7 @@ export class CustomerApiContainer extends Container {
   defaultPort = 8080;
   sleepAfter = "10m";
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env);
     this.envVars = { CUSTOMER_API_HMAC_SECRET: env.CUSTOMER_API_HMAC_SECRET };
   }
