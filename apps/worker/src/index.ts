@@ -55,7 +55,13 @@ function cookie(request: Request, name: string): string | null {
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+    if (part.slice(0, index).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }
@@ -138,26 +144,37 @@ async function finishTelegramLogin(request: Request, env: Env): Promise<Response
   }
 
   const credentials = btoa(`${env.TELEGRAM_CLIENT_ID}:${env.TELEGRAM_CLIENT_SECRET}`);
-  const tokenResponse = await fetch(`${ISSUER}/token`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: `Basic ${credentials}`,
-    },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: env.TELEGRAM_REDIRECT_URL,
-      client_id: env.TELEGRAM_CLIENT_ID,
-      code_verifier: transaction.code_verifier,
-    }),
-  });
+  let tokenResponse: Response;
+  try {
+    tokenResponse = await fetch(`${ISSUER}/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${credentials}`,
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: env.TELEGRAM_REDIRECT_URL,
+        client_id: env.TELEGRAM_CLIENT_ID,
+        code_verifier: transaction.code_verifier,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return json(502, { error: "telegram_token_service_unavailable" }, new Headers({ "set-cookie": clearTransaction }));
+  }
 
   if (!tokenResponse.ok) {
     return json(401, { error: "telegram_token_exchange_failed" }, new Headers({ "set-cookie": clearTransaction }));
   }
 
-  const tokenBody = await tokenResponse.json() as { id_token?: string };
+  let tokenBody: { id_token?: string };
+  try {
+    tokenBody = await tokenResponse.json() as { id_token?: string };
+  } catch {
+    return json(502, { error: "invalid_telegram_token_response" }, new Headers({ "set-cookie": clearTransaction }));
+  }
   if (!tokenBody.id_token) {
     return json(401, { error: "missing_id_token" }, new Headers({ "set-cookie": clearTransaction }));
   }
@@ -260,6 +277,13 @@ export default {
       return finishTelegramLogin(request, env);
     }
     if (request.method === "POST" && url.pathname === "/auth/logout") {
+      // Logout mutates the session, so reject cross-origin browser requests.
+      const origin = request.headers.get("Origin");
+      const fetchSite = request.headers.get("Sec-Fetch-Site");
+      if (origin !== url.origin || fetchSite === "cross-site") {
+        return json(403, { error: "cross_origin_request_rejected" });
+      }
+
       const customer = await currentCustomer(request, env);
       if (customer) {
         const token = cookie(request, "__Host-pncam_session");
