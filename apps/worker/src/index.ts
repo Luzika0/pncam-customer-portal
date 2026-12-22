@@ -366,7 +366,22 @@ export default {
           if (!response.ok) throw new Error("linked_account_unavailable");
           const payload = await response.json() as { account?: unknown };
           if (!payload.account || typeof payload.account !== "object") throw new Error("invalid_account_response");
-          return payload.account;
+          // Project an explicit customer-safe allowlist. Do not expose the
+          // upstream UUID, internal timestamps, or administrator-only fields.
+          const account = payload.account as Record<string, unknown>;
+          const numberOrNull = (value: unknown): number | null =>
+            typeof value === "number" && Number.isFinite(value) ? value : null;
+          const stringOrNull = (value: unknown): string | null =>
+            typeof value === "string" ? value : null;
+          return {
+            name: stringOrNull(account.name),
+            enabled: account.enabled === true,
+            expiresAt: stringOrNull(account.expiresAt),
+            usedBytes: numberOrNull(account.usedBytes),
+            bandwidthLimitBytes: numberOrNull(account.bandwidthLimitBytes),
+            deviceLimit: numberOrNull(account.deviceLimit),
+            clientIpLimit: numberOrNull(account.clientIpLimit),
+          };
         }));
         return json(200, { accounts });
       } catch {
