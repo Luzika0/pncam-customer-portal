@@ -61,6 +61,7 @@ func newVPSAdminClient(baseURL, secret string) (*vpsAdminClient, error) {
 }
 
 func (c *vpsAdminClient) getAccount(ctx context.Context, customerID, accountID string) (json.RawMessage, error) {
+	if !isUUID(accountID) { return nil, errors.New("VPN account ID must be a UUID") }
 	return c.do(ctx, http.MethodGet, customerID, "/internal/v1/customer/accounts/"+url.PathEscape(accountID), nil)
 }
 
@@ -73,6 +74,7 @@ func (c *vpsAdminClient) createAccount(ctx context.Context, customerID string, a
 }
 
 func (c *vpsAdminClient) patchAccount(ctx context.Context, customerID, accountID string, patch any) (json.RawMessage, error) {
+	if !isUUID(accountID) { return nil, errors.New("VPN account ID must be a UUID") }
 	body, err := json.Marshal(patch)
 	if err != nil {
 		return nil, fmt.Errorf("encode VPS account patch: %w", err)
