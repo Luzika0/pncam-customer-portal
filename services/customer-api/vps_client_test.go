@@ -76,3 +76,11 @@ func TestVPSClientRejectsOversizedBody(t *testing.T) {
 	_, err = client.createAccount(context.Background(), testCustomerUUID, strings.Repeat("x", vpsMaxBodyBytes+1))
 	if err == nil { t.Fatal("expected oversized body to be rejected") }
 }
+
+func TestVPSClientRejectsInvalidAccountUUID(t *testing.T) {
+	client, err := newVPSAdminClient("https://vps.example", strings.Repeat("s", 32))
+	if err != nil { t.Fatal(err) }
+	if _, err := client.getAccount(context.Background(), testCustomerUUID, "../other"); err == nil {
+		t.Fatal("expected invalid account UUID to be rejected")
+	}
+}
