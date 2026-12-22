@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08111f">
+  <meta name="description" content="PN-CAM VPN customer portal">
+  <title>PN-CAM VPN — Customer Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/portal.css">
+  <script src="/portal.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="PN-CAM VPN home"><span class="brand-mark">P</span><span>PN-CAM<span class="brand-light"> VPN</span></span></a>
+    <div class="top-actions">
+      <span class="secure-label"><span class="status-dot"></span><span data-i18n="secure">Secure customer portal</span></span>
+      <button class="language-button" id="language-toggle" type="button">ខ្មែរ</button>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span><span data-i18n="eyebrow">YOUR CONNECTION. YOUR CONTROL.</span></div>
+        <h1><span data-i18n="heroLine1">Your VPN,</span><br><span class="gradient-text" data-i18n="heroLine2">made simple.</span></h1>
+        <p class="hero-description" data-i18n="heroDescription">Sign in securely to manage your PN-CAM VPN service, subscription and connected devices.</p>
+        <div class="hero-proof"><span class="proof-icon">✦</span><span data-i18n="proof">Private by design. Built for a smoother connection.</span></div>
+      </div>
+
+      <section class="auth-card" id="auth-card" aria-live="polite">
+        <div class="card-topline"><span class="card-kicker" data-i18n="accountAccess">ACCOUNT ACCESS</span><span class="card-step">01 / 02</span></div>
+        <div id="signed-out">
+          <div class="telegram-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.6 4.2 18.4 20c-.2 1.1-.8 1.4-1.7.9l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.4-4.9 8.9-8c.4-.4-.1-.6-.6-.2L6.3 14.1 1.6 12.6c-1-.3-1-1 .2-1.5L20.1 4c.8-.3 1.6.2 1.5.2Z"/></svg></div>
+          <h2 data-i18n="welcome">Welcome back</h2>
+          <p class="card-description" data-i18n="loginDescription">Continue with Telegram. It only takes a moment.</p>
+          <a class="telegram-button" href="/auth/telegram"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.6 4.2 18.4 20c-.2 1.1-.8 1.4-1.7.9l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.4-4.9 8.9-8c.4-.4-.1-.6-.6-.2L6.3 14.1 1.6 12.6c-1-.3-1-1 .2-1.5L20.1 4c.8-.3 1.6.2 1.5.2Z"/></svg><span data-i18n="continueTelegram">Continue with Telegram</span><span class="button-arrow">↗</span></a>
+          <div class="divider"><span data-i18n="secureSignIn">SECURE SIGN-IN</span></div>
+          <p class="privacy-note"><span class="lock-icon">⌑</span><span data-i18n="privacy">Your login is protected with encrypted authentication. We never ask for your Telegram password.</span></p>
+        </div>
+        <div id="signed-in" hidden>
+          <div class="profile-row"><div class="avatar" id="avatar">P</div><div><span class="welcome-small" data-i18n="signedInAs">SIGNED IN AS</span><h2 id="customer-name">Customer</h2><p class="username" id="customer-username"></p></div></div>
+          <div class="account-state"><span class="state-dot"></span><div><strong data-i18n="accountReady">Portal session active</strong><small data-i18n="sessionProtected">Your account session is protected.</small></div></div>
+          <a class="telegram-button dashboard-button" href="#dashboard"><span data-i18n="viewDashboard">View dashboard</span><span class="button-arrow">↓</span></a>
+          <button class="logout-button" id="logout-button" type="button" data-i18n="signOut">Sign out</button>
+        </div>
+        <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      </section>
+    </section>
+
+    <section class="dashboard-preview" id="dashboard">
+      <div class="section-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span><span data-i18n="overview">AT A GLANCE</span></div><h2 data-i18n="everythingTogether">Everything in one place.</h2></div><span class="preview-label" data-i18n="portalPreview">CUSTOMER PORTAL</span></div>
+      <div class="feature-grid">
+        <article class="feature-card"><div class="feature-icon purple">⌁</div><div class="feature-label" data-i18n="vpnService">VPN SERVICE</div><h3 data-i18n="yourConnection">Your connection</h3><p data-i18n="connectionDescription">View your VPN account and connection details in one place.</p><span class="coming-soon" data-i18n="comingNext">COMING NEXT</span></article>
+        <article class="feature-card"><div class="feature-icon blue">◷</div><div class="feature-label" data-i18n="subscription">SUBSCRIPTION</div><h3 data-i18n="planAndRenew">Plan & renewal</h3><p data-i18n="subscriptionDescription">Check your plan, expiry date and renewal options.</p><span class="coming-soon" data-i18n="comingNext">COMING NEXT</span></article>
+        <article class="feature-card"><div class="feature-icon green">↗</div><div class="feature-label" data-i18n="payments">PAYMENTS</div><h3 data-i18n="simplePayments">Simple payments</h3><p data-i18n="paymentsDescription">Track invoices and verified payment status.</p><span class="coming-soon" data-i18n="comingNext">COMING NEXT</span></article>
+      </div>
+    </section>
+    <footer><span>© <span id="year"></span> PN-CAM VPN</span><span data-i18n="footerNote">A better way to stay connected.</span></footer>
+  </main>
+</body>
+</html>
