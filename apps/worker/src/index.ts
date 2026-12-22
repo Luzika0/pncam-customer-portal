@@ -13,6 +13,7 @@ export interface Env {
   TELEGRAM_CLIENT_ID: string;
   TELEGRAM_CLIENT_SECRET: string;
   TELEGRAM_REDIRECT_URL: string;
+  CUSTOMER_API_HMAC_SECRET: string;
   ASSETS: Fetcher;
 }
 
@@ -247,6 +248,42 @@ async function constantTimeEqual(a: string, b: string): Promise<boolean> {
   return difference === 0;
 }
 
+async function hexSha256(data: ArrayBuffer): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)))
+    .map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function signedCustomerRequest(customerId: string, env: Env): Promise<Request> {
+  if (!env.CUSTOMER_API_HMAC_SECRET || new TextEncoder().encode(env.CUSTOMER_API_HMAC_SECRET).length < 32) {
+    throw new Error("customer_api_not_configured");
+  }
+  const method = "GET";
+  const path = "/internal/v1/customer/context";
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const nonce = randomToken(24);
+  const body = new Uint8Array(0);
+  const bodyHash = await hexSha256(body.buffer);
+  const canonical = ["v1", customerId, method, path, timestamp, nonce, bodyHash].join("\\n");
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.CUSTOMER_API_HMAC_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signatureBytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(canonical)));
+  let binary = "";
+  for (const value of signatureBytes) binary += String.fromCharCode(value);
+  const signature = btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return new Request(`http://customer-api${path}`, {
+    method,
+    headers: {
+      "X-PNCAM-Customer": customerId,
+      "X-PNCAM-Timestamp": timestamp,
+      "X-PNCAM-Nonce": nonce,
+      "X-PNCAM-Content-SHA256": bodyHash,
+      "X-PNCAM-Signature": signature,
+    },
+  });
+}
+
 async function currentCustomer(request: Request, env: Env): Promise<{ id: string; display_name: string | null; username: string | null; avatar_url: string | null } | null> {
   const token = cookie(request, "__Host-pncam_session");
   if (!token) return null;
@@ -297,6 +334,23 @@ export default {
     if (request.method === "GET" && url.pathname === "/api/me") {
       const customer = await currentCustomer(request, env);
       return customer ? json(200, { customer }) : json(401, { error: "unauthenticated" });
+    }
+    if (request.method === "GET" && url.pathname === "/api/customer/context") {
+      const customer = await currentCustomer(request, env);
+      if (!customer) return json(401, { error: "unauthenticated" });
+      try {
+        const id = env.CUSTOMER_API.idFromName("pncam-customer-api");
+        const container = env.CUSTOMER_API.get(id);
+        const internalRequest = await signedCustomerRequest(customer.id, env);
+        const response = await container.fetch(internalRequest);
+        const body = await response.text();
+        return new Response(body, {
+          status: response.status,
+          headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+        });
+      } catch {
+        return json(502, { error: "customer_api_unavailable" });
+      }
     }
     if (url.pathname.startsWith("/api/")) {
       return json(501, { error: "not_implemented", message: "VPN account and payment operations are not enabled yet." });
