@@ -33,7 +33,7 @@ Telegram OIDC uses Authorization Code Flow with PKCE S256. The Worker validates 
 2. Apply migrations with Wrangler.
 3. Use local-only secrets for Telegram credentials; never commit them.
 4. Run `npm install` and `npm run typecheck` from `apps/worker`.
-5. Configure the Worker-to-container assertion secret only after that protocol is implemented.
+5. For local testing, configure `CUSTOMER_API_HMAC_SECRET` as a local Worker secret. The Worker passes it to the Container at startup.
 
 ## Deployment order
 
@@ -46,4 +46,4 @@ Telegram OIDC uses Authorization Code Flow with PKCE S256. The Worker validates 
 
 ## Current limitations
 
-Telegram login and D1-backed sessions are implemented in the Worker, but must pass typecheck and an end-to-end test with real Telegram credentials before deployment. The customer UI, signed Worker-to-container assertions, VPS account integration, payments, and provisioning are not implemented. Do not expose this as a production customer portal yet.
+Telegram login and D1-backed sessions are implemented in the Worker, but must pass typecheck and an end-to-end test with real Telegram credentials before deployment. The customer UI and signed Worker-to-container assertion are implemented as a development foundation. The assertion is time-limited, bound to HTTP method/path/body, and uses an in-memory replay guard in the single configured Container instance. The VPS account integration, payments, and provisioning are not implemented. Do not expose this as a production customer portal yet.
